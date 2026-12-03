@@ -268,6 +268,29 @@ def show_results(st, label, sequential_elapsed=None):
     return {"elapsed": elapsed, **summ}
 
 
+def show_scalability_table(sequential_elapsed, runs):
+    baseline = next(elapsed for workers, elapsed in runs if workers == 1)
+    rows = [
+        ["Sequential", f"{sequential_elapsed:.3f}", "-", "1.00x", "-"]
+    ]
+    for workers, elapsed in runs:
+        speedup = sequential_elapsed / elapsed if elapsed else 0.0
+        efficiency = speedup / workers * 100
+        delta = baseline - elapsed
+        rows.append([str(workers), f"{elapsed:.3f}", f"{delta:+.3f}",
+                     f"{speedup:.2f}x", f"{efficiency:.1f}%"])
+
+    headers = ["Worker", "Waktu (s)", "Penghematan vs 1 worker (s)",
+               "Speedup vs sequential", "Efisiensi"]
+    widths = [max(len(headers[i]), max(len(row[i]) for row in rows))
+              for i in range(len(headers))]
+    print("\nTABEL SCALABILITY", flush=True)
+    print(" | ".join(value.ljust(widths[i]) for i, value in enumerate(headers)), flush=True)
+    print("-+-".join("-" * width for width in widths), flush=True)
+    for row in rows:
+        print(" | ".join(value.ljust(widths[i]) for i, value in enumerate(row)), flush=True)
+
+
 def main():
     global QUIET
     ap = argparse.ArgumentParser(description="Master - Distributed Text Processing")
@@ -276,6 +299,8 @@ def main():
     ap.add_argument("--data-dir", default="corpus", help="folder berisi file .txt / .docx / .csv (atau satu file)")
     ap.add_argument("--csv-text-column", default=None,
                     help="nama kolom teks pada CSV; jika tidak diisi, dipilih otomatis")
+    ap.add_argument("--csv-max-rows", type=int, default=100000,
+                    help="maksimum baris CSV yang dibaca per file (0 = tanpa batas)")
     ap.add_argument("--generate", action="store_true",
                     help="buat korpus sintetis di --data-dir bila folder kosong/belum ada")
     ap.add_argument("--docs", type=int, default=400, help="jumlah dokumen (utk --generate)")
@@ -301,7 +326,8 @@ def main():
             f.lower().endswith((".txt", ".docx", ".csv")) for f in os.listdir(args.data_dir))):
         log(f"Membuat korpus sintetis di '{args.data_dir}' ...")
         generate_corpus(args.data_dir, args.docs, args.words)
-    docs = load_documents(args.data_dir, args.csv_text_column)
+    csv_max_rows = None if args.csv_max_rows == 0 else args.csv_max_rows
+    docs = load_documents(args.data_dir, args.csv_text_column, csv_max_rows)
     if not docs:
         raise SystemExit(f"Tidak ada file .txt/.docx/.csv di '{args.data_dir}'. Gunakan --generate.")
     chunks = make_chunks(docs, args.chunk_size)
@@ -339,15 +365,16 @@ def main():
 
     try:
         test_mode = "distributed"
-        selected_keys = set()
+        selected_keys = []
         sequential_elapsed = None
+        scalability_runs = []
         if args.auto_start:
             st.finished.wait()
         else:
             while not st.started.is_set():
                 log("Menu pengujian:")
                 log("  1. Distributed Processing")
-                log("  2. Scalability (satu putaran vs sequential)")
+                log("  2. Scalability (1, 2, 4, 6, dan 9 worker)")
                 log("  3. Bandingkan load balancing (static vs dynamic)")
                 command = input("Pilih 1-3, atau 'status' untuk daftar worker: ").strip().lower()
                 if command == "status":
@@ -367,17 +394,47 @@ def main():
                 if not active:
                     log("Belum ada worker yang aktif.")
                     continue
-                selection = input(
-                    "Masukkan ID worker dipisahkan koma; Enter = semua worker aktif: "
-                ).strip()
-                if selection:
-                    try:
-                        selected = [int(value.strip()) for value in selection.split(",")]
-                    except ValueError:
-                        log("ID worker harus berupa angka dipisahkan koma.")
+
+                if command == "2":
+                    if len(active) < 9:
+                        log(f"Scalability memerlukan 9 worker aktif; saat ini {len(active)}.")
                         continue
+                    selection = input(
+                        "Pilih tepat 9 ID worker; Enter = gunakan 9 worker aktif pertama: "
+                    ).strip()
+                    if selection:
+                        try:
+                            selected = [int(value.strip()) for value in selection.split(",")]
+                        except ValueError:
+                            log("ID worker harus berupa angka dipisahkan koma.")
+                            continue
+                        if len(selected) != 9 or len(set(selected)) != 9:
+                            log("Scalability memerlukan tepat 9 ID worker yang berbeda.")
+                            continue
+                        active_ids = {item[0] for item in active}
+                        if not set(selected).issubset(active_ids):
+                            log("Semua ID yang dipilih harus merupakan worker aktif.")
+                            continue
+                    else:
+                        selected = [item[0] for item in active[:9]]
                 else:
-                    selected = [item[0] for item in active]
+                    selection = input(
+                        "Masukkan ID worker dipisahkan koma; Enter = semua worker aktif: "
+                    ).strip()
+                    if selection:
+                        try:
+                            selected = [int(value.strip()) for value in selection.split(",")]
+                        except ValueError:
+                            log("ID worker harus berupa angka dipisahkan koma.")
+                            continue
+                    else:
+                        selected = [item[0] for item in active]
+
+                worker_by_id = {item[0]: item for item in status}
+                selected_keys = [
+                    (worker_by_id[wid][1], worker_by_id[wid][2])
+                    for wid in selected if wid in worker_by_id and worker_by_id[wid][4]
+                ]
 
                 if command == "3":
                     st.balancing = "static"
@@ -385,6 +442,8 @@ def main():
                     test_mode = "load_balance_compare"
                 elif command == "2":
                     st.balancing = "dynamic"
+                    st.reconnect_workers = True
+                    st.min_workers = 1
                     test_mode = "scalability"
                     start = time.perf_counter()
                     process_chunk(docs)
@@ -393,40 +452,42 @@ def main():
                     st.balancing = args.balancing
                     test_mode = "distributed"
 
-                error = st.start(selected)
+                workers_for_first_run = selected[:1] if command == "2" else selected
+                error = st.start(workers_for_first_run)
                 if error:
                     log(error)
                     continue
-                selected_keys = {
-                    (name, addr) for wid, name, addr, _, alive in status
-                    if alive and wid in set(selected)
-                }
 
             st.finished.wait()
 
         if not st.finished.is_set():
             return
 
-        if test_mode == "load_balance_compare":
-            static_state = st
-            expected_keys = set(selected_keys)
-            st = MasterState(
+        def run_next_round(worker_keys, reconnect_workers=False):
+            expected_keys = set(worker_keys)
+            next_state = MasterState(
                 tasks, "dynamic", len(expected_keys), args.max_retries,
                 args.task_timeout, auto_start=True,
                 keep_alive=not args.exit_on_complete,
+                reconnect_workers=reconnect_workers,
                 expected_worker_keys=expected_keys
             )
-            state_ref[0] = st
-            threading.Thread(target=st.watchdog, daemon=True).start()
-            show_results(static_state, "PUTARAN STATIC")
+            state_ref[0] = next_state
+            threading.Thread(target=next_state.watchdog, daemon=True).start()
 
-            reconnect_deadline = time.monotonic() + max(30.0, args.task_timeout * 2)
-            while not st.started.wait(0.2):
-                if time.monotonic() >= reconnect_deadline:
+            deadline = time.monotonic() + max(30.0, args.task_timeout * 2)
+            while not next_state.started.wait(0.2):
+                if time.monotonic() >= deadline:
                     raise RuntimeError(
-                        "Worker pilihan tidak semuanya tersambung kembali untuk putaran dynamic."
+                        "Worker pilihan tidak semuanya tersambung kembali untuk putaran berikutnya."
                     )
-            st.finished.wait()
+            next_state.finished.wait()
+            return next_state
+
+        if test_mode == "load_balance_compare":
+            static_state = st
+            show_results(static_state, "PUTARAN STATIC")
+            st = run_next_round(selected_keys)
             dynamic_result = show_results(st, "PUTARAN DYNAMIC")
             static_elapsed = static_state.t_end - static_state.t_start
             improvement = ((static_elapsed - dynamic_result["elapsed"]) /
@@ -436,6 +497,23 @@ def main():
             log(f"Perbandingan: static={static_elapsed:.3f}s, "
                 f"dynamic={dynamic_result['elapsed']:.3f}s, "
                 f"speedup={ratio:.2f}x, pengurangan waktu={improvement:+.1f}%")
+        elif test_mode == "scalability":
+            scalability_runs = []
+            result = show_results(st, "SCALABILITY 1 WORKER", sequential_elapsed)
+            scalability_runs.append({"workers": 1, "elapsed": result["elapsed"]})
+            for worker_count in (2, 4, 6, 9):
+                st = run_next_round(
+                    selected_keys[:worker_count], reconnect_workers=worker_count < 9
+                )
+                result = show_results(
+                    st, f"SCALABILITY {worker_count} WORKER", sequential_elapsed
+                )
+                scalability_runs.append(
+                    {"workers": worker_count, "elapsed": result["elapsed"]}
+                )
+            show_scalability_table(sequential_elapsed, [
+                (run["workers"], run["elapsed"]) for run in scalability_runs
+            ])
         else:
             show_results(st, test_mode.upper(), sequential_elapsed)
 
@@ -451,6 +529,9 @@ def main():
                        "busy": st.workers[wid]["busy"],
                        "lost": st.workers[wid]["lost"]
                    } for wid in st.selected_workers}}
+            if test_mode == "scalability":
+                out["sequential_elapsed"] = sequential_elapsed
+                out["scalability_runs"] = scalability_runs
             with open(args.json_out, "w") as f:
                 json.dump(out, f, indent=2)
         if args.freq_out:

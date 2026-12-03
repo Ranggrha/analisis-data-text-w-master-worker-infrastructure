@@ -25,6 +25,8 @@ def main():
                         help="folder dokumen .txt/.docx/.csv; default membuat korpus sementara")
     parser.add_argument("--csv-text-column", default=None,
                         help="nama kolom teks pada CSV")
+    parser.add_argument("--csv-max-rows", type=int, default=100000,
+                        help="maksimum baris CSV yang dibaca per file (0 = tanpa batas)")
     parser.add_argument("--docs", type=int, default=100, help="jumlah dokumen korpus sementara")
     parser.add_argument("--words", type=int, default=2000,
                         help="jumlah kata per dokumen korpus sementara")
@@ -47,7 +49,8 @@ def main():
         generate_corpus(data_dir, args.docs, args.words)
 
     try:
-        docs = load_documents(data_dir, args.csv_text_column)
+        csv_max_rows = None if args.csv_max_rows == 0 else args.csv_max_rows
+        docs = load_documents(data_dir, args.csv_text_column, csv_max_rows)
         if not docs:
             parser.error(f"Tidak ada dokumen .txt/.docx/.csv yang dapat dibaca di '{data_dir}'")
         chunks = make_chunks(docs, args.chunk_size)

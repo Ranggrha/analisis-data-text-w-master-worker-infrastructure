@@ -86,6 +86,8 @@ def main():
     ap.add_argument("--words", type=int, default=8000)
     ap.add_argument("--csv-text-column", default=None,
                     help="nama kolom teks pada CSV")
+    ap.add_argument("--csv-max-rows", type=int, default=100000,
+                    help="maksimum baris CSV yang dibaca per file (0 = tanpa batas)")
     ap.add_argument("--chunk-size", type=int, default=5)
     ap.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 6, 9])
     ap.add_argument("--out-dir", default="results")
@@ -96,7 +98,8 @@ def main():
             f.lower().endswith((".txt", ".docx", ".csv")) for f in os.listdir(args.data_dir)):
         print(f"Membuat korpus: {args.docs} dokumen x {args.words} kata ...")
         generate_corpus(args.data_dir, args.docs, args.words)
-    docs = load_documents(args.data_dir, args.csv_text_column)
+    csv_max_rows = None if args.csv_max_rows == 0 else args.csv_max_rows
+    docs = load_documents(args.data_dir, args.csv_text_column, csv_max_rows)
     chunks = make_chunks(docs, args.chunk_size)
     mb = sum(len(d[1]) for d in docs) / 1e6
     print(f"Dataset: {len(docs)} dokumen ({mb:.1f} MB), {len(chunks)} task, CPU lokal: {mp.cpu_count()} core")

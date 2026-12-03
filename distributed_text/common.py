@@ -172,7 +172,7 @@ def read_docx(path):
     return "\n".join(paragraphs)
 
 
-def read_csv(path, text_column=None):
+def read_csv(path, text_column=None, max_rows=None):
     """
     Membaca CSV dengan setiap baris sebagai satu dokumen.
     text_column dapat diberi nama kolom; jika tidak, kolom teks dipilih otomatis.
@@ -205,7 +205,7 @@ def read_csv(path, text_column=None):
                     preferred = [
                         "text", "content", "isi", "dokumen", "document", "corpus",
                         "review", "description", "message", "body", "title",
-                        "berita", "abstrak",
+                        "berita", "abstrak", "tweet",
                     ]
                     normalized = {name.lower(): name for name in fieldnames}
                     selected = next(
@@ -234,6 +234,13 @@ def read_csv(path, text_column=None):
                 f.seek(0)
                 reader = csv.DictReader(f, dialect=dialect)
                 for row_number, row in enumerate(reader, start=2):
+                    if max_rows is not None and len(docs) >= max_rows:
+                        print(
+                            f"[peringatan] CSV dibatasi {max_rows:,} baris "
+                            f"dari '{os.path.basename(path)}'. "
+                            "Naikkan --csv-max-rows untuk membaca lebih banyak."
+                        )
+                        break
                     if selected:
                         text = str(row.get(selected, "") or "").strip()
                         if not text:
@@ -261,7 +268,7 @@ def read_csv(path, text_column=None):
     return []
 
 
-def load_documents(data_dir, csv_text_column=None):
+def load_documents(data_dir, csv_text_column=None, csv_max_rows=None):
     """
     Membaca semua dokumen di folder (rekursif): .txt, .docx, dan .csv
     -> [[nama_file, isi], ...]. Bisa juga data_dir berupa satu file.
@@ -281,7 +288,7 @@ def load_documents(data_dir, csv_text_column=None):
             if path.lower().endswith(".docx"):
                 text = read_docx(path)
             elif path.lower().endswith(".csv"):
-                csv_docs = read_csv(path, csv_text_column)
+                csv_docs = read_csv(path, csv_text_column, csv_max_rows)
                 docs.extend(
                     [os.path.join(os.path.relpath(path, data_dir), doc_id.split("::", 1)[1])
                      if os.path.isdir(data_dir) else doc_id, text]

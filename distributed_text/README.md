@@ -17,9 +17,14 @@ Hanya memakai library standar Python 3.8+ (matplotlib opsional untuk grafik).
    ```
    python master.py --port 5000 --generate --docs 400 --words 8000
    ```
-   (`--generate` membuat korpus sintetis di folder `corpus`. Untuk dokumen asli (.txt / .docx, subfolder ikut dibaca), taruh file .txt atau .docx di folder `corpus` tanpa `--generate`.)
-3. **Tiap PC worker**:
+   (`--generate` membuat korpus sintetis di folder `corpus`. Untuk dokumen asli `.txt`, `.docx`, atau `.csv`—termasuk subfolder—taruh file di folder `corpus` tanpa `--generate`.)
+3. **Tiap PC worker** jalankan:
    ```
+   python worker.py --master 192.168.1.10 --port 5000
+   ```
+   Ganti alamat IP dengan IP PC master. Di menu master, pilih **1** untuk Distributed Processing, **2** untuk Scalability dengan 1, 2, 4, 6, dan 9 worker, atau **3** untuk membandingkan load balancing static dan dynamic.
+
+Opsi Scalability memerlukan 9 worker aktif. Masukkan 9 ID worker atau tekan Enter untuk memakai 9 worker aktif pertama. Master menjalankan ulang dataset yang sama untuk tiap jumlah worker dan menampilkan tabel waktu, penghematan waktu terhadap 1 worker, speedup, serta efisiensi. Opsi 3 menjalankan dua putaran dengan worker yang sama. Pada kedua opsi, worker menyambung kembali otomatis di antara putaran, jadi salin versi terbaru `worker.py` ke semua PC worker. Ketik `status` untuk melihat worker yang terhubung. Setelah task selesai, master dan worker tetap idle; tekan Ctrl+C di master untuk menutup sesi. Gunakan `--exit-on-complete` agar master dan worker mengakhiri sesi setelah selesai.
 
 ## Membaca data CSV
 Taruh file `.csv` di folder `corpus` atau berikan `--data-dir data.csv`.
@@ -31,9 +36,6 @@ python master.py --data-dir data.csv --csv-text-column pesan
 python benchmark.py --data-dir data.csv --csv-text-column pesan
 python uji_evaluasi.py --data-dir data.csv --csv-text-column pesan
 ```
-   python worker.py --master 192.168.1.10 --port 5000
-   ```
-   Di menu master, pilih **1** untuk Distributed Processing, **2** untuk Scalability satu putaran (dibandingkan baseline sequential), atau **3** untuk membandingkan load balancing static dan dynamic. Masukkan ID worker yang akan dipakai, atau tekan Enter untuk memilih semua worker aktif. Opsi 3 menjalankan dua putaran dengan worker yang sama; worker akan menyambung kembali otomatis di antara putaran. Ketik `status` untuk melihat worker yang terhubung. Setelah task selesai, master dan worker tetap idle; tekan Ctrl+C di master untuk menutup sesi. Gunakan `--exit-on-complete` agar master dan worker mengakhiri sesi setelah selesai.
 
 ## Opsi penting
 - Master: `--min-workers N` (minimal worker yang dipilih), `--auto-start` (mulai otomatis setelah jumlah minimal worker terhubung), `--exit-on-complete` (tutup setelah task selesai), `--balancing dynamic|static`, `--chunk-size`, `--task-timeout`, `--max-retries`, `--json-out hasil.json`, `--freq-out freq.json`
