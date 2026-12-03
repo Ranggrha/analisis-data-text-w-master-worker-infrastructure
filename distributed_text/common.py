@@ -231,6 +231,8 @@ def read_csv(path, text_column=None):
                             _, selected = max(candidates)
 
                 docs = []
+                f.seek(0)
+                reader = csv.DictReader(f, dialect=dialect)
                 for row_number, row in enumerate(reader, start=2):
                     if selected:
                         text = str(row.get(selected, "") or "").strip()
